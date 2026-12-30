@@ -24,6 +24,7 @@ import { BUILTIN_ARTWORKS, sanitizeSlugId } from '../data/siteConfig';
 import { StoredProject } from '../hooks/usePortfolioStore';
 import { uploadProjectThumbnail } from '../lib/firebase';
 import {
+  buildWebsiteScreenshotUrl,
   getYouTubeFallbackThumbnail,
   getYouTubeThumbnailUrls,
   isSafeExternalUrl,
@@ -129,10 +130,36 @@ export function AdminWorksTab({
         if (requestId !== previewRequestIdRef.current) return;
 
         if (!response.ok) {
+          // Only hard-stop on explicit 400 validation errors from our server
+          if (response.status === 400 && data.error) {
+            throw new Error(data.error);
+          }
+          const fallbackScreenshot = buildWebsiteScreenshotUrl(safe);
+          if (fallbackScreenshot) {
+            lastPreviewUrlRef.current = safe;
+            setManualImage(false);
+            setCoverSource('website-screenshot');
+            setPreviewImgFailed(false);
+            setEditing((prev) =>
+              prev ? { ...prev, image: fallbackScreenshot } : prev
+            );
+            return;
+          }
           throw new Error(data.error || 'Could not fetch website preview.');
         }
 
         if (!data.previewUrl) {
+          const fallbackScreenshot = buildWebsiteScreenshotUrl(safe);
+          if (fallbackScreenshot) {
+            lastPreviewUrlRef.current = safe;
+            setManualImage(false);
+            setCoverSource('website-screenshot');
+            setPreviewImgFailed(false);
+            setEditing((prev) =>
+              prev ? { ...prev, image: fallbackScreenshot } : prev
+            );
+            return;
+          }
           setPreviewError(
             'No automatic preview was available for this site. Upload a thumbnail manually below.'
           );
@@ -148,11 +175,25 @@ export function AdminWorksTab({
         );
       } catch (err) {
         if (requestId !== previewRequestIdRef.current) return;
-        setPreviewError(
+        const message =
           err instanceof Error
             ? err.message
-            : 'Unable to fetch website preview automatically.'
-        );
+            : 'Unable to fetch website preview automatically.';
+        const fallbackScreenshot = buildWebsiteScreenshotUrl(safe);
+        if (
+          fallbackScreenshot &&
+          !message.toLowerCase().includes('valid public')
+        ) {
+          lastPreviewUrlRef.current = safe;
+          setManualImage(false);
+          setCoverSource('website-screenshot');
+          setPreviewImgFailed(false);
+          setEditing((prev) =>
+            prev ? { ...prev, image: fallbackScreenshot } : prev
+          );
+          return;
+        }
+        setPreviewError(message);
       } finally {
         if (requestId === previewRequestIdRef.current) {
           setFetchingPreview(false);

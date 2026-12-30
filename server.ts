@@ -169,7 +169,7 @@ async function readLimitedText(response: Response, maxBytes: number): Promise<st
 }
 
 function buildScreenshotFallback(targetUrl: string): string | null {
-  const fallback = `https://image.thum.io/get/width/1200/crop/675/${encodeURIComponent(targetUrl)}`;
+  const fallback = `https://image.thum.io/get/width/1200/crop/675/noanimate/${targetUrl}`;
   return fallback.length <= 600 ? fallback : null;
 }
 

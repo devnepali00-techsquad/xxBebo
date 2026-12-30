@@ -20,6 +20,13 @@ export function isSafeExternalUrl(raw?: string): string | null {
   }
 }
 
+export function buildWebsiteScreenshotUrl(raw?: string): string | null {
+  const safe = isSafeExternalUrl(raw);
+  if (!safe) return null;
+  const url = `https://image.thum.io/get/width/1200/crop/675/noanimate/${safe}`;
+  return url.length <= 600 ? url : null;
+}
+
 export function extractYouTubeId(raw?: string): string | null {
   const safe = isSafeExternalUrl(raw);
   if (!safe) return null;
