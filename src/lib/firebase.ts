@@ -10,11 +10,19 @@ import {
   getDocFromServer,
   getFirestore,
 } from 'firebase/firestore';
+import {
+  getDownloadURL,
+  getStorage,
+  ref,
+  uploadBytes,
+} from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { compressImageToBlob } from '../utils/media';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -92,6 +100,54 @@ export async function signInAdminWithGoogle() {
 
 export async function signOutAdmin() {
   return signOut(auth);
+}
+
+export async function uploadProjectThumbnail(
+  file: File,
+  projectSlug: string
+): Promise<string> {
+  const { blob, ext, contentType } = await compressImageToBlob(file, 1280, 0.84);
+  const safeSlug =
+    projectSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'project';
+  const filePath = `thumbnails/${safeSlug}-${Date.now()}.${ext}`;
+  const storageRef = ref(storage, filePath);
+
+  try {
+    await uploadBytes(storageRef, blob, {
+      contentType,
+      cacheControl: 'public,max-age=31536000',
+    });
+    const downloadUrl = await getDownloadURL(storageRef);
+    if (downloadUrl.length > 600) {
+      throw new Error('Uploaded image URL exceeded the supported length.');
+    }
+    return downloadUrl;
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+    if (code === 'storage/unauthorized' || code === 'storage/unauthenticated') {
+      throw new Error(
+        'Storage permission denied. Enable write access for your admin email on thumbnails/* in Firebase Storage Rules.'
+      );
+    }
+    if (code === 'storage/bucket-not-found') {
+      throw new Error(
+        'Firebase Storage is not activated yet. Enable Storage in the Firebase Console and try again.'
+      );
+    }
+    if (code === 'storage/retry-limit-exceeded') {
+      throw new Error('Upload timed out. Please check your internet connection and try again.');
+    }
+    throw error instanceof Error
+      ? error
+      : new Error('Failed to upload thumbnail image.');
+  }
 }
 
 testConnection();

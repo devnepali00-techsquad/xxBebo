@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUpRight, Play } from 'lucide-react';
 import {
   FilterCategory,
@@ -6,7 +6,11 @@ import {
   PortfolioProject,
 } from '../data/portfolio';
 import { SiteConfig } from '../data/siteConfig';
-import { isSafeExternalUrl, resolveVideoEmbed } from '../utils/media';
+import {
+  getYouTubeFallbackThumbnail,
+  isSafeExternalUrl,
+  resolveVideoEmbed,
+} from '../utils/media';
 import { EditorialPlate } from './EditorialPlate';
 
 interface WorksGalleryProps {
@@ -24,7 +28,13 @@ interface ProjectCardProps {
 }
 
 function ProjectCard({ project, onSelect, isWide = false }: ProjectCardProps) {
+  const [imageSrc, setImageSrc] = useState<string>(project.image || '');
   const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageSrc(project.image || '');
+    setImageFailed(false);
+  }, [project.image, project.id]);
 
   const websiteUrl = isSafeExternalUrl(project.projectUrl);
   const hasInlineVideo = Boolean(resolveVideoEmbed(project.videoUrl));
@@ -37,13 +47,26 @@ function ProjectCard({ project, onSelect, isWide = false }: ProjectCardProps) {
           isWide ? 'aspect-[16/9]' : 'aspect-[4/3]'
         }`}
       >
-        {project.image && !imageFailed ? (
+        {imageSrc && !imageFailed ? (
           <img
-            src={project.image}
+            src={imageSrc}
             alt={project.imageAlt}
             referrerPolicy="no-referrer"
             loading="lazy"
-            onError={() => setImageFailed(true)}
+            onLoad={(e) => {
+              const fallback = getYouTubeFallbackThumbnail(imageSrc);
+              if (fallback && e.currentTarget.naturalWidth <= 120) {
+                setImageSrc(fallback);
+              }
+            }}
+            onError={() => {
+              const fallback = getYouTubeFallbackThumbnail(imageSrc);
+              if (fallback) {
+                setImageSrc(fallback);
+                return;
+              }
+              setImageFailed(true);
+            }}
             className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.04]"
           />
         ) : project.plateVariant ? (

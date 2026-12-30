@@ -4,12 +4,14 @@ import {
   ArrowUp,
   Database,
   Globe,
+  ImagePlus,
   Loader2,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -20,6 +22,20 @@ import {
 } from '../data/portfolio';
 import { BUILTIN_ARTWORKS, sanitizeSlugId } from '../data/siteConfig';
 import { StoredProject } from '../hooks/usePortfolioStore';
+import { uploadProjectThumbnail } from '../lib/firebase';
+import {
+  getYouTubeFallbackThumbnail,
+  getYouTubeThumbnailUrls,
+  isSafeExternalUrl,
+} from '../utils/media';
+
+type CoverSource =
+  | 'manual'
+  | 'website-og'
+  | 'website-screenshot'
+  | 'youtube'
+  | 'preset'
+  | null;
 
 interface AdminWorksTabProps {
   projects: StoredProject[];
@@ -64,6 +80,102 @@ export function AdminWorksTab({
   const [manualSummary, setManualSummary] = useState(false);
   const lastGeneratedKeyRef = useRef<string>('');
   const activeRequestIdRef = useRef(0);
+
+  // Automatic website/YouTube preview & manual upload state
+  const [manualImage, setManualImage] = useState(false);
+  const [coverSource, setCoverSource] = useState<CoverSource>(null);
+  const [fetchingPreview, setFetchingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [previewDisplaySrc, setPreviewDisplaySrc] = useState<string>('');
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const lastPreviewUrlRef = useRef<string>('');
+  const previewRequestIdRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const nextSrc = editing?.image?.trim() || '';
+    setPreviewDisplaySrc(nextSrc);
+    setPreviewImgFailed(false);
+  }, [editing?.image]);
+
+  const fetchWebsitePreview = useCallback(
+    async (rawUrl: string, force = false) => {
+      const safe = isSafeExternalUrl(rawUrl);
+      if (!safe) {
+        if (force) {
+          setPreviewError('Enter a valid http:// or https:// website URL first.');
+        }
+        return;
+      }
+
+      if (!force && lastPreviewUrlRef.current === safe) return;
+
+      const requestId = ++previewRequestIdRef.current;
+      setFetchingPreview(true);
+      setPreviewError(null);
+
+      try {
+        const response = await fetch(
+          `/api/website-preview?url=${encodeURIComponent(safe)}`
+        );
+        const data = (await response.json().catch(() => ({}))) as {
+          previewUrl?: string | null;
+          source?: 'og' | 'screenshot' | 'none';
+          error?: string;
+        };
+
+        if (requestId !== previewRequestIdRef.current) return;
+
+        if (!response.ok) {
+          throw new Error(data.error || 'Could not fetch website preview.');
+        }
+
+        if (!data.previewUrl) {
+          setPreviewError(
+            'No automatic preview was available for this site. Upload a thumbnail manually below.'
+          );
+          return;
+        }
+
+        lastPreviewUrlRef.current = safe;
+        setManualImage(false);
+        setCoverSource(data.source === 'og' ? 'website-og' : 'website-screenshot');
+        setPreviewImgFailed(false);
+        setEditing((prev) =>
+          prev ? { ...prev, image: data.previewUrl!.slice(0, 600) } : prev
+        );
+      } catch (err) {
+        if (requestId !== previewRequestIdRef.current) return;
+        setPreviewError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to fetch website preview automatically.'
+        );
+      } finally {
+        if (requestId === previewRequestIdRef.current) {
+          setFetchingPreview(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Auto-fetch website preview when Website URL is typed (unless user chose a manual cover)
+  useEffect(() => {
+    if (!editing || manualImage) return;
+    const rawSite = editing.projectUrl?.trim() || '';
+    const safe = isSafeExternalUrl(rawSite);
+    if (!safe) return;
+    if (lastPreviewUrlRef.current === safe) return;
+
+    const timer = window.setTimeout(() => {
+      fetchWebsitePreview(safe, false);
+    }, 700);
+
+    return () => window.clearTimeout(timer);
+  }, [editing?.projectUrl, editing, manualImage, fetchWebsitePreview]);
 
   const generateShortDescription = useCallback(
     async (title: string, category: ProjectCategory, force = false) => {
@@ -129,12 +241,53 @@ export function AdminWorksTab({
     return () => window.clearTimeout(timer);
   }, [editing?.title, editing?.category, editing, manualSummary, generateShortDescription]);
 
+  const handleUploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !editing) return;
+
+    setUploadingImage(true);
+    setUploadError(null);
+    setPreviewError(null);
+
+    try {
+      const slug = editing.id.startsWith('new-work-')
+        ? sanitizeSlugId(editing.title || 'work')
+        : sanitizeSlugId(editing.id);
+      const downloadUrl = await uploadProjectThumbnail(file, slug);
+      setManualImage(true);
+      setCoverSource('manual');
+      setPreviewImgFailed(false);
+      setEditing((prev) => (prev ? { ...prev, image: downloadUrl } : prev));
+      onNotify('success', 'Thumbnail uploaded successfully.');
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Failed to upload thumbnail.'
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const resetCoverStates = () => {
+    lastPreviewUrlRef.current = '';
+    previewRequestIdRef.current += 1;
+    setFetchingPreview(false);
+    setPreviewError(null);
+    setUploadingImage(false);
+    setUploadError(null);
+    setPreviewImgFailed(false);
+  };
+
   const startCreate = () => {
     const nextNum = projects.length + 1;
     const indexStr = nextNum < 10 ? `0${nextNum}` : String(nextNum);
     lastGeneratedKeyRef.current = '';
     setManualSummary(false);
     setAiError(null);
+    resetCoverStates();
+    setManualImage(false);
+    setCoverSource(null);
     setEditing({
       id: `new-work-${Date.now()}`,
       index: indexStr,
@@ -161,6 +314,11 @@ export function AdminWorksTab({
       .toLowerCase()}`;
     setManualSummary(Boolean(project.summary.trim()));
     setAiError(null);
+    resetCoverStates();
+    lastPreviewUrlRef.current = isSafeExternalUrl(project.projectUrl) || '';
+    const hasExistingImage = Boolean(project.image?.trim());
+    setManualImage(hasExistingImage);
+    setCoverSource(hasExistingImage ? 'manual' : null);
     setEditing({ ...project });
   };
 
@@ -347,16 +505,38 @@ export function AdminWorksTab({
             Click Behavior
           </p>
           <div>
-            <label className={labelClass}>
-              Website URL (Optional — opens directly in a new tab)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className={labelClass + ' mb-0'}>
+                Website URL (Optional — opens directly in a new tab)
+              </label>
+              <button
+                type="button"
+                disabled={fetchingPreview || !isSafeExternalUrl(editing.projectUrl)}
+                onClick={() => fetchWebsitePreview(editing.projectUrl || '', true)}
+                className="inline-flex items-center gap-1.5 text-[0.6875rem] tracking-[0.06em] text-accent hover:text-[#F4F2EC] disabled:opacity-40 cursor-pointer"
+              >
+                {fetchingPreview ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Fetching...</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh Preview</span>
+                  </>
+                )}
+              </button>
+            </div>
             <input
               type="url"
               value={editing.projectUrl || ''}
               maxLength={600}
-              onChange={(e) =>
-                setEditing({ ...editing, projectUrl: e.target.value })
-              }
+              onChange={(e) => {
+                const nextUrl = e.target.value;
+                setPreviewError(null);
+                setEditing({ ...editing, projectUrl: nextUrl });
+              }}
               className={inputClass}
               placeholder="https://yourproject.com"
             />
@@ -369,38 +549,192 @@ export function AdminWorksTab({
               type="url"
               value={editing.videoUrl || ''}
               maxLength={600}
-              onChange={(e) =>
-                setEditing({ ...editing, videoUrl: e.target.value })
-              }
+              onChange={(e) => {
+                const nextVideoUrl = e.target.value;
+                const ytThumbs = getYouTubeThumbnailUrls(nextVideoUrl);
+                if (
+                  ytThumbs &&
+                  (!manualImage || !editing.image?.trim() || coverSource === 'youtube')
+                ) {
+                  setCoverSource('youtube');
+                  setManualImage(false);
+                  setPreviewImgFailed(false);
+                  setPreviewError(null);
+                  setEditing({
+                    ...editing,
+                    videoUrl: nextVideoUrl,
+                    image: ytThumbs.maxres,
+                  });
+                } else {
+                  setEditing({ ...editing, videoUrl: nextVideoUrl });
+                }
+              }}
               className={inputClass}
               placeholder="https://youtube.com/watch?v=... or https://.../video.mp4"
             />
           </div>
           <p className="text-[0.6875rem] text-[#9E9B93]">
-            If a Website URL is set, clicking the card opens the website in a new tab.
-            Otherwise, its video or image opens right here on your portfolio.
+            If a Website URL is set, its preview loads automatically and clicking the card opens the website in a new tab.
+            YouTube links auto-load their thumbnail and play right inside your portfolio.
           </p>
         </div>
 
-        {/* Cover Image / Plate */}
-        <div className="space-y-3 pt-2 border-t border-[#F4F2EC]/10">
-          <label className={labelClass}>
-            Cover Image URL (HTTPS or local asset path)
-          </label>
-          <input
-            type="text"
-            value={editing.image || ''}
-            maxLength={600}
-            onChange={(e) => setEditing({ ...editing, image: e.target.value })}
-            className={inputClass}
-            placeholder="https://... or /src/assets/images/..."
-          />
+        {/* Cover Thumbnail Preview & Manual Upload */}
+        <div className="space-y-4 pt-2 border-t border-[#F4F2EC]/10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className={labelClass + ' mb-0'}>
+                Cover Thumbnail (Auto Preview or Manual Upload)
+              </p>
+              {coverSource && editing.image?.trim() && (
+                <p className="text-[0.6875rem] text-[#9E9B93] mt-0.5">
+                  Source:{' '}
+                  <span className="text-accent">
+                    {coverSource === 'website-og'
+                      ? 'Website preview image'
+                      : coverSource === 'website-screenshot'
+                        ? 'Website screenshot fallback'
+                        : coverSource === 'youtube'
+                          ? 'YouTube official thumbnail'
+                          : coverSource === 'preset'
+                            ? 'Built-in artwork preset'
+                            : 'Custom image'}
+                  </span>
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleUploadFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploadingImage}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-[0.6875rem] font-medium tracking-[0.06em] border border-accent/70 text-[#F4F2EC] hover:border-accent hover:text-accent transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {uploadingImage ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Uploading...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Thumbnail</span>
+                  </>
+                )}
+              </button>
+              {editing.image?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualImage(false);
+                    setCoverSource(null);
+                    setPreviewError(null);
+                    setUploadError(null);
+                    setPreviewImgFailed(false);
+                    lastPreviewUrlRef.current = isSafeExternalUrl(editing.projectUrl) || '';
+                    setEditing({ ...editing, image: '' });
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2 text-[0.6875rem] tracking-[0.06em] border border-[#F4F2EC]/15 text-[#9E9B93] hover:text-[#F4F2EC] hover:border-[#F4F2EC]/35 transition-colors cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Live Preview Frame */}
+          <div className="relative w-full aspect-[16/9] max-w-md overflow-hidden bg-[#08080A] border border-[#F4F2EC]/15 flex items-center justify-center">
+            {previewDisplaySrc && !previewImgFailed ? (
+              <img
+                src={previewDisplaySrc}
+                alt={editing.imageAlt || editing.title || 'Project cover preview'}
+                referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  const fallback = getYouTubeFallbackThumbnail(previewDisplaySrc);
+                  if (fallback && e.currentTarget.naturalWidth <= 120) {
+                    setPreviewDisplaySrc(fallback);
+                  }
+                }}
+                onError={() => {
+                  const fallback = getYouTubeFallbackThumbnail(previewDisplaySrc);
+                  if (fallback) {
+                    setPreviewDisplaySrc(fallback);
+                    return;
+                  }
+                  setPreviewImgFailed(true);
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="flex flex-col items-center justify-center text-center px-6 py-4 text-[#9E9B93]">
+                <ImagePlus className="w-6 h-6 mb-2 text-[#9E9B93]/60" />
+                <p className="text-xs">
+                  {previewImgFailed
+                    ? 'Preview image failed to load. Try Refresh Preview or upload a thumbnail.'
+                    : 'Paste a Website or YouTube URL above, or upload a thumbnail from your device.'}
+                </p>
+              </div>
+            )}
+
+            {(fetchingPreview || uploadingImage) && (
+              <div className="absolute inset-0 bg-[#08080A]/70 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-[#F4F2EC]">
+                <Loader2 className="w-5 h-5 animate-spin text-accent" />
+                <span className="text-[0.6875rem] tracking-[0.08em]">
+                  {uploadingImage ? 'Compressing & uploading...' : 'Fetching preview...'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {previewError && (
+            <p className="text-[0.6875rem] text-amber-300/90">{previewError}</p>
+          )}
+          {uploadError && (
+            <p className="text-[0.6875rem] text-red-400">{uploadError}</p>
+          )}
+
+          <div>
+            <label className={labelClass}>
+              Cover Image URL (Optional — auto-filled or paste manually)
+            </label>
+            <input
+              type="text"
+              value={editing.image || ''}
+              maxLength={600}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setManualImage(Boolean(nextVal.trim()));
+                setCoverSource(nextVal.trim() ? 'manual' : null);
+                setPreviewImgFailed(false);
+                setEditing({ ...editing, image: nextVal });
+              }}
+              className={inputClass}
+              placeholder="https://... or /src/assets/images/..."
+            />
+          </div>
+
           <div className="flex flex-wrap gap-1.5">
             {BUILTIN_ARTWORKS.map((art) => (
               <button
                 key={art.label}
                 type="button"
-                onClick={() => setEditing({ ...editing, image: art.url })}
+                onClick={() => {
+                  setManualImage(true);
+                  setCoverSource('preset');
+                  setPreviewImgFailed(false);
+                  setPreviewError(null);
+                  setUploadError(null);
+                  setEditing({ ...editing, image: art.url });
+                }}
                 className="px-2.5 py-1 text-[0.6875rem] border border-[#F4F2EC]/15 text-[#9E9B93] hover:text-[#F4F2EC] hover:border-accent transition-colors cursor-pointer"
               >
                 {art.label}

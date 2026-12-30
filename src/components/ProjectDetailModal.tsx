@@ -6,7 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { PortfolioProject, SocialLink } from '../data/portfolio';
-import { resolveVideoEmbed } from '../utils/media';
+import { getYouTubeFallbackThumbnail, resolveVideoEmbed } from '../utils/media';
 import { EditorialPlate } from './EditorialPlate';
 import { SocialIcon } from './SocialIcon';
 
@@ -27,11 +27,13 @@ export function ProjectDetailModal({
   totalCount,
   currentPosition,
 }: ProjectDetailModalProps) {
+  const [imageSrc, setImageSrc] = useState<string>(project?.image || '');
   const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => {
+    setImageSrc(project?.image || '');
     setImageFailed(false);
-  }, [project?.id]);
+  }, [project?.id, project?.image]);
 
   useEffect(() => {
     if (!project) return;
@@ -112,12 +114,25 @@ export function ProjectDetailModal({
                 poster={project.image || undefined}
                 className="w-full h-full object-contain bg-[#08080A]"
               />
-            ) : project.image && !imageFailed ? (
+            ) : imageSrc && !imageFailed ? (
               <img
-                src={project.image}
+                src={imageSrc}
                 alt={project.imageAlt}
                 referrerPolicy="no-referrer"
-                onError={() => setImageFailed(true)}
+                onLoad={(e) => {
+                  const fallback = getYouTubeFallbackThumbnail(imageSrc);
+                  if (fallback && e.currentTarget.naturalWidth <= 120) {
+                    setImageSrc(fallback);
+                  }
+                }}
+                onError={() => {
+                  const fallback = getYouTubeFallbackThumbnail(imageSrc);
+                  if (fallback) {
+                    setImageSrc(fallback);
+                    return;
+                  }
+                  setImageFailed(true);
+                }}
                 className="w-full h-full object-contain bg-[#08080A]"
               />
             ) : project.plateVariant ? (
