@@ -1,0 +1,6 @@
+{
+  "name": "xxBebo",
+  "description": "Minimal luxury creative portfolio of xxBebo featuring Graphic Design, Video Editing, AI Videos, Web Design, and Music Production.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,326 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Bootstrapped owner email verified via Google Auth OR explicit /admins/{uid} doc
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'devnepali00@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isSafeUrl(val, maxLen) {
+      return val is string
+        && val.size() <= maxLen
+        && (
+          val.size() == 0
+          || val.matches('^https://.*')
+          || val.matches('^http://.*')
+          || val.matches('^/.*')
+        );
+    }
+
+    function isValidFocusAreas(areas) {
+      return areas is list
+        && areas.size() <= 5
+        && (
+          areas.size() == 0
+          || (
+            areas[0] is map
+            && areas[0].keys().hasAll(['index', 'title', 'detail'])
+            && areas[0].keys().hasOnly(['index', 'title', 'detail'])
+            && isStr(areas[0].index, 1, 10)
+            && isStr(areas[0].title, 1, 100)
+            && isStr(areas[0].detail, 0, 400)
+          )
+        );
+    }
+
+    function isValidSocialLinks(links) {
+      return links is list
+        && links.size() <= 6
+        && (
+          links.size() == 0
+          || (
+            links[0] is map
+            && links[0].keys().hasAll(['id', 'label', 'handle', 'description', 'url', 'actionLabel'])
+            && links[0].keys().hasOnly(['id', 'label', 'handle', 'description', 'url', 'actionLabel'])
+            && links[0].id in ['facebook', 'youtube', 'github']
+            && isStr(links[0].label, 1, 40)
+            && isStr(links[0].handle, 0, 80)
+            && isStr(links[0].description, 0, 260)
+            && links[0].url is string
+            && links[0].url.size() <= 400
+            && (links[0].url.matches('^https://.*') || links[0].url.matches('^http://.*'))
+            && isStr(links[0].actionLabel, 1, 60)
+          )
+        );
+    }
+
+    function isValidDeliverables(items) {
+      return items is list
+        && items.size() <= 10
+        && (
+          items.size() == 0
+          || isStr(items[0], 1, 80)
+        );
+    }
+
+    function siteConfigAllowedKeys() {
+      return [
+        'brandName',
+        'heroKicker',
+        'heroHeadlineStart',
+        'heroHeadlineAccent',
+        'heroHeadlineEnd',
+        'heroSubtitle',
+        'heroPrimaryCta',
+        'heroSecondaryCta',
+        'heroPhotoUrl',
+        'heroPhotoPosX',
+        'heroPhotoPosY',
+        'heroPhotoBrightness',
+        'heroPhotoContrast',
+        'heroPhotoSaturation',
+        'heroScrimOpacity',
+        'heroPhotoOffsetLeft',
+        'accentColor',
+        'showMarquee',
+        'worksKicker',
+        'worksTitle',
+        'worksTitleAccent',
+        'worksSubtitle',
+        'aboutKicker',
+        'aboutHeadlineStart',
+        'aboutHeadlineAccent',
+        'aboutHeadlineEnd',
+        'aboutBody',
+        'focusAreas',
+        'contactKicker',
+        'contactHeading',
+        'contactSubheading',
+        'socialLinks',
+        'footerTagline',
+        'footerCopyright',
+        'updatedAt',
+        'updatedBy'
+      ];
+    }
+
+    function isValidSiteConfig(data) {
+      return data.keys().hasAll([
+          'brandName',
+          'heroHeadlineStart',
+          'heroPhotoUrl',
+          'heroPhotoPosX',
+          'heroPhotoPosY',
+          'accentColor',
+          'showMarquee',
+          'contactHeading',
+          'socialLinks',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly(siteConfigAllowedKeys())
+        && isStr(data.brandName, 1, 40)
+        && isOptStr(data, 'heroKicker', 120)
+        && isStr(data.heroHeadlineStart, 0, 80)
+        && isOptStr(data, 'heroHeadlineAccent', 40)
+        && isOptStr(data, 'heroHeadlineEnd', 80)
+        && isOptStr(data, 'heroSubtitle', 500)
+        && isOptStr(data, 'heroPrimaryCta', 40)
+        && isOptStr(data, 'heroSecondaryCta', 40)
+        && isSafeUrl(data.heroPhotoUrl, 600)
+        && isNumRange(data.heroPhotoPosX, 0, 100)
+        && isNumRange(data.heroPhotoPosY, 0, 100)
+        && (!('heroPhotoBrightness' in data) || isNumRange(data.heroPhotoBrightness, 40, 120))
+        && (!('heroPhotoContrast' in data) || isNumRange(data.heroPhotoContrast, 70, 140))
+        && (!('heroPhotoSaturation' in data) || isNumRange(data.heroPhotoSaturation, 0, 130))
+        && (!('heroScrimOpacity' in data) || isNumRange(data.heroScrimOpacity, 20, 95))
+        && (!('heroPhotoOffsetLeft' in data) || isNumRange(data.heroPhotoOffsetLeft, 0, 55))
+        && data.accentColor is string
+        && data.accentColor.size() == 7
+        && data.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.showMarquee is bool
+        && isOptStr(data, 'worksKicker', 80)
+        && isOptStr(data, 'worksTitle', 80)
+        && isOptStr(data, 'worksTitleAccent', 40)
+        && isOptStr(data, 'worksSubtitle', 400)
+        && isOptStr(data, 'aboutKicker', 80)
+        && isOptStr(data, 'aboutHeadlineStart', 80)
+        && isOptStr(data, 'aboutHeadlineAccent', 50)
+        && isOptStr(data, 'aboutHeadlineEnd', 60)
+        && isOptStr(data, 'aboutBody', 1200)
+        && (!('focusAreas' in data) || isValidFocusAreas(data.focusAreas))
+        && isOptStr(data, 'contactKicker', 80)
+        && isStr(data.contactHeading, 1, 80)
+        && isOptStr(data, 'contactSubheading', 300)
+        && isValidSocialLinks(data.socialLinks)
+        && isOptStr(data, 'footerTagline', 200)
+        && isOptStr(data, 'footerCopyright', 80)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function projectAllowedKeys() {
+      return [
+        'index',
+        'order',
+        'title',
+        'category',
+        'year',
+        'client',
+        'summary',
+        'description',
+        'approach',
+        'deliverables',
+        'image',
+        'imageAlt',
+        'plateVariant',
+        'featuredSpan',
+        'externalPlatform',
+        'externalLabel',
+        'updatedAt',
+        'updatedBy'
+      ];
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'index',
+          'order',
+          'title',
+          'category',
+          'year',
+          'client',
+          'summary',
+          'description',
+          'approach',
+          'deliverables',
+          'imageAlt',
+          'featuredSpan',
+          'externalPlatform',
+          'externalLabel',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly(projectAllowedKeys())
+        && data.index is string
+        && data.index.size() <= 6
+        && data.index.matches('^[0-9]{1,3}$')
+        && isNumRange(data.order, 0, 9999)
+        && isStr(data.title, 1, 100)
+        && data.category in [
+          'Graphic Design',
+          'Video Editing',
+          'AI Videos',
+          'Web Design',
+          'Music Production'
+        ]
+        && data.year is string
+        && data.year.size() <= 10
+        && data.year.matches('^[0-9]{4}$')
+        && isStr(data.client, 0, 120)
+        && isStr(data.summary, 0, 280)
+        && isStr(data.description, 0, 1600)
+        && isStr(data.approach, 0, 1200)
+        && isValidDeliverables(data.deliverables)
+        && (!('image' in data) || isSafeUrl(data.image, 600))
+        && isStr(data.imageAlt, 0, 240)
+        && (!('plateVariant' in data) || data.plateVariant in [
+          'sound-wave',
+          'cinema-frame',
+          'ai-geometry',
+          'web-grid'
+        ])
+        && data.featuredSpan in ['wide', 'tall', 'standard']
+        && data.externalPlatform in ['facebook', 'youtube', 'github']
+        && isStr(data.externalLabel, 1, 80)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    // 1. Site Configuration Singleton (public read, admin write only)
+    match /siteConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'main';
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && configId == 'main'
+        && isSignedIn()
+        && isValidSiteConfig(incoming())
+        && isAdmin();
+      allow update: if isValidId(configId)
+        && configId == 'main'
+        && isSignedIn()
+        && isValidSiteConfig(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(siteConfigAllowedKeys())
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // 2. Portfolio Projects (public showcase read/list, admin write/delete only)
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if resource.data.order >= 0;
+      allow create: if isValidId(projectId)
+        && isSignedIn()
+        && isValidProject(incoming())
+        && isAdmin();
+      allow update: if isValidId(projectId)
+        && isSignedIn()
+        && isValidProject(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(projectAllowedKeys())
+        && isAdmin();
+      allow delete: if isValidId(projectId) && isAdmin();
+    }
+
+    // 3. Admin Role Registry (never client-writable)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+  }
+}
