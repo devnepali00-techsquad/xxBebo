@@ -5,6 +5,29 @@ export type ResolvedVideo =
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB before compression
 
+const localThumbnailPreviewCache = new Map<string, string>();
+
+export function extractThumbnailIdFromPath(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const match = trimmed.match(/^\/api\/thumbnails\/([a-zA-Z0-9_\-]{1,128})$/);
+  return match ? match[1] : null;
+}
+
+export function setCachedThumbnailPreview(apiPath: string, dataUrl: string): void {
+  if (!apiPath || !dataUrl.startsWith('data:image/')) return;
+  if (localThumbnailPreviewCache.size >= 40) {
+    const oldest = localThumbnailPreviewCache.keys().next().value;
+    if (oldest) localThumbnailPreviewCache.delete(oldest);
+  }
+  localThumbnailPreviewCache.set(apiPath.trim(), dataUrl);
+}
+
+export function getCachedThumbnailPreview(apiPath?: string): string | null {
+  if (!apiPath) return null;
+  return localThumbnailPreviewCache.get(apiPath.trim()) || null;
+}
+
 export function isSafeExternalUrl(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -181,9 +204,18 @@ export async function compressImageToBlob(
   maxWidth = 1280,
   quality = 0.84
 ): Promise<CompressedImageResult> {
-  if (
-    !ALLOWED_IMAGE_TYPES.includes(file.type as (typeof ALLOWED_IMAGE_TYPES)[number])
-  ) {
+  const lowerName = (file.name || '').toLowerCase();
+  const hasAllowedExt =
+    lowerName.endsWith('.jpg') ||
+    lowerName.endsWith('.jpeg') ||
+    lowerName.endsWith('.png') ||
+    lowerName.endsWith('.webp');
+
+  const isAllowedType =
+    ALLOWED_IMAGE_TYPES.includes(file.type as (typeof ALLOWED_IMAGE_TYPES)[number]) ||
+    (!file.type && hasAllowedExt);
+
+  if (!isAllowedType) {
     throw new Error('Please choose a JPG, PNG, or WebP image.');
   }
 

@@ -7,13 +7,19 @@ import {
 } from 'firebase/auth';
 import {
   doc,
+  getDoc,
   getDocFromServer,
   getFirestore,
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { compressImageToBase64 } from '../utils/media';
+import {
+  compressImageToBase64,
+  extractThumbnailIdFromPath,
+  getCachedThumbnailPreview,
+  setCachedThumbnailPreview,
+} from '../utils/media';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -114,6 +120,7 @@ export async function uploadProjectThumbnail(
       .slice(0, 48) || 'project';
   const thumbId = `${safeSlug}-${Date.now()}`;
   const path = `thumbnails/${thumbId}`;
+  const apiUrl = `/api/thumbnails/${thumbId}`;
 
   try {
     await setDoc(doc(db, 'thumbnails', thumbId), {
@@ -122,9 +129,35 @@ export async function uploadProjectThumbnail(
       createdAt: serverTimestamp(),
       updatedBy: auth.currentUser.uid,
     });
-    return `/api/thumbnails/${thumbId}`;
+    setCachedThumbnailPreview(apiUrl, `data:${contentType};base64,${base64}`);
+    return apiUrl;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchThumbnailDataUrl(apiPath: string): Promise<string | null> {
+  const cached = getCachedThumbnailPreview(apiPath);
+  if (cached) return cached;
+
+  const thumbId = extractThumbnailIdFromPath(apiPath);
+  if (!thumbId) return null;
+
+  try {
+    const snap = await getDoc(doc(db, 'thumbnails', thumbId));
+    if (!snap.exists()) return null;
+    const payload = snap.data() as { data?: unknown; contentType?: unknown };
+    const rawData = typeof payload.data === 'string' ? payload.data : '';
+    const mime =
+      payload.contentType === 'image/webp' || payload.contentType === 'image/jpeg'
+        ? payload.contentType
+        : '';
+    if (!rawData || !mime || rawData.length > 400_000) return null;
+    const dataUrl = `data:${mime};base64,${rawData}`;
+    setCachedThumbnailPreview(apiPath, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
   }
 }
 

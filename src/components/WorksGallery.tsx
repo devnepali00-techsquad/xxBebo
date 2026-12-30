@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Play } from 'lucide-react';
 import {
   FilterCategory,
@@ -6,7 +6,10 @@ import {
   PortfolioProject,
 } from '../data/portfolio';
 import { SiteConfig } from '../data/siteConfig';
+import { fetchThumbnailDataUrl } from '../lib/firebase';
 import {
+  extractThumbnailIdFromPath,
+  getCachedThumbnailPreview,
   getYouTubeFallbackThumbnail,
   isSafeExternalUrl,
   resolveVideoEmbed,
@@ -28,11 +31,15 @@ interface ProjectCardProps {
 }
 
 function ProjectCard({ project, onSelect, isWide = false }: ProjectCardProps) {
-  const [imageSrc, setImageSrc] = useState<string>(project.image || '');
+  const [imageSrc, setImageSrc] = useState<string>(
+    () => getCachedThumbnailPreview(project.image) || project.image || ''
+  );
   const [imageFailed, setImageFailed] = useState(false);
+  const triedFirestoreFallbackRef = useRef<string>('');
 
   useEffect(() => {
-    setImageSrc(project.image || '');
+    triedFirestoreFallbackRef.current = '';
+    setImageSrc(getCachedThumbnailPreview(project.image) || project.image || '');
     setImageFailed(false);
   }, [project.image, project.id]);
 
@@ -60,9 +67,25 @@ function ProjectCard({ project, onSelect, isWide = false }: ProjectCardProps) {
               }
             }}
             onError={() => {
-              const fallback = getYouTubeFallbackThumbnail(imageSrc);
-              if (fallback) {
-                setImageSrc(fallback);
+              const ytFallback = getYouTubeFallbackThumbnail(imageSrc);
+              if (ytFallback) {
+                setImageSrc(ytFallback);
+                return;
+              }
+              if (
+                extractThumbnailIdFromPath(imageSrc) &&
+                triedFirestoreFallbackRef.current !== imageSrc
+              ) {
+                const failingSrc = imageSrc;
+                triedFirestoreFallbackRef.current = failingSrc;
+                fetchThumbnailDataUrl(failingSrc).then((dataUrl) => {
+                  if (dataUrl) {
+                    setImageSrc(dataUrl);
+                    setImageFailed(false);
+                  } else {
+                    setImageFailed(true);
+                  }
+                });
                 return;
               }
               setImageFailed(true);

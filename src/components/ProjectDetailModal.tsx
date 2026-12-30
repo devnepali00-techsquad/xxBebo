@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,7 +6,13 @@ import {
   X,
 } from 'lucide-react';
 import { PortfolioProject, SocialLink } from '../data/portfolio';
-import { getYouTubeFallbackThumbnail, resolveVideoEmbed } from '../utils/media';
+import { fetchThumbnailDataUrl } from '../lib/firebase';
+import {
+  extractThumbnailIdFromPath,
+  getCachedThumbnailPreview,
+  getYouTubeFallbackThumbnail,
+  resolveVideoEmbed,
+} from '../utils/media';
 import { EditorialPlate } from './EditorialPlate';
 import { SocialIcon } from './SocialIcon';
 
@@ -27,11 +33,15 @@ export function ProjectDetailModal({
   totalCount,
   currentPosition,
 }: ProjectDetailModalProps) {
-  const [imageSrc, setImageSrc] = useState<string>(project?.image || '');
+  const [imageSrc, setImageSrc] = useState<string>(
+    () => getCachedThumbnailPreview(project?.image) || project?.image || ''
+  );
   const [imageFailed, setImageFailed] = useState(false);
+  const triedFirestoreFallbackRef = useRef<string>('');
 
   useEffect(() => {
-    setImageSrc(project?.image || '');
+    triedFirestoreFallbackRef.current = '';
+    setImageSrc(getCachedThumbnailPreview(project?.image) || project?.image || '');
     setImageFailed(false);
   }, [project?.id, project?.image]);
 
@@ -111,7 +121,7 @@ export function ProjectDetailModal({
                 controls
                 autoPlay
                 playsInline
-                poster={project.image || undefined}
+                poster={imageSrc || undefined}
                 className="w-full h-full object-contain bg-[#08080A]"
               />
             ) : imageSrc && !imageFailed ? (
@@ -126,9 +136,25 @@ export function ProjectDetailModal({
                   }
                 }}
                 onError={() => {
-                  const fallback = getYouTubeFallbackThumbnail(imageSrc);
-                  if (fallback) {
-                    setImageSrc(fallback);
+                  const ytFallback = getYouTubeFallbackThumbnail(imageSrc);
+                  if (ytFallback) {
+                    setImageSrc(ytFallback);
+                    return;
+                  }
+                  if (
+                    extractThumbnailIdFromPath(imageSrc) &&
+                    triedFirestoreFallbackRef.current !== imageSrc
+                  ) {
+                    const failingSrc = imageSrc;
+                    triedFirestoreFallbackRef.current = failingSrc;
+                    fetchThumbnailDataUrl(failingSrc).then((dataUrl) => {
+                      if (dataUrl) {
+                        setImageSrc(dataUrl);
+                        setImageFailed(false);
+                      } else {
+                        setImageFailed(true);
+                      }
+                    });
                     return;
                   }
                   setImageFailed(true);

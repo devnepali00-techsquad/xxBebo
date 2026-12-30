@@ -22,9 +22,14 @@ import {
 } from '../data/portfolio';
 import { BUILTIN_ARTWORKS, sanitizeSlugId } from '../data/siteConfig';
 import { StoredProject } from '../hooks/usePortfolioStore';
-import { uploadProjectThumbnail } from '../lib/firebase';
+import {
+  fetchThumbnailDataUrl,
+  uploadProjectThumbnail,
+} from '../lib/firebase';
 import {
   buildWebsiteScreenshotUrl,
+  extractThumbnailIdFromPath,
+  getCachedThumbnailPreview,
   getYouTubeFallbackThumbnail,
   getYouTubeThumbnailUrls,
   isSafeExternalUrl,
@@ -94,10 +99,26 @@ export function AdminWorksTab({
   const lastPreviewUrlRef = useRef<string>('');
   const previewRequestIdRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const localObjectUrlRef = useRef<string | null>(null);
+  const triedFirestoreFallbackRef = useRef<string>('');
+
+  const revokeLocalObjectUrl = () => {
+    if (localObjectUrlRef.current) {
+      URL.revokeObjectURL(localObjectUrlRef.current);
+      localObjectUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokeLocalObjectUrl();
+    };
+  }, []);
 
   useEffect(() => {
     const nextSrc = editing?.image?.trim() || '';
-    setPreviewDisplaySrc(nextSrc);
+    triedFirestoreFallbackRef.current = '';
+    setPreviewDisplaySrc(getCachedThumbnailPreview(nextSrc) || nextSrc);
     setPreviewImgFailed(false);
   }, [editing?.image]);
 
@@ -290,27 +311,48 @@ export function AdminWorksTab({
     setUploadingImage(true);
     setUploadError(null);
     setPreviewError(null);
+    setPreviewImgFailed(false);
+
+    // Show immediate local preview right away while compressing & saving
+    const previousSrc = previewDisplaySrc;
+    revokeLocalObjectUrl();
+    const instantPreviewUrl = URL.createObjectURL(file);
+    localObjectUrlRef.current = instantPreviewUrl;
+    setPreviewDisplaySrc(instantPreviewUrl);
 
     try {
       const slug = editing.id.startsWith('new-work-')
         ? sanitizeSlugId(editing.title || 'work')
         : sanitizeSlugId(editing.id);
-      const downloadUrl = await uploadProjectThumbnail(file, slug);
+      const savedUrl = await uploadProjectThumbnail(file, slug);
+      const cachedDataUrl = getCachedThumbnailPreview(savedUrl);
+      revokeLocalObjectUrl();
       setManualImage(true);
       setCoverSource('manual');
       setPreviewImgFailed(false);
-      setEditing((prev) => (prev ? { ...prev, image: downloadUrl } : prev));
+      setPreviewDisplaySrc(cachedDataUrl || savedUrl);
+      setEditing((prev) => (prev ? { ...prev, image: savedUrl } : prev));
       onNotify('success', 'Thumbnail uploaded successfully.');
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'Failed to upload thumbnail.'
-      );
+      revokeLocalObjectUrl();
+      setPreviewDisplaySrc(previousSrc);
+      const rawMessage =
+        err instanceof Error ? err.message : 'Failed to upload thumbnail.';
+      if (rawMessage.includes('permission-denied') || rawMessage.includes('Missing or insufficient')) {
+        setUploadError(
+          'Upload permission denied. Make sure you are signed in as devnepali00@gmail.com.'
+        );
+      } else {
+        setUploadError(rawMessage);
+      }
     } finally {
       setUploadingImage(false);
     }
   };
 
   const resetCoverStates = () => {
+    revokeLocalObjectUrl();
+    triedFirestoreFallbackRef.current = '';
     lastPreviewUrlRef.current = '';
     previewRequestIdRef.current += 1;
     setFetchingPreview(false);
@@ -706,9 +748,25 @@ export function AdminWorksTab({
                   }
                 }}
                 onError={() => {
-                  const fallback = getYouTubeFallbackThumbnail(previewDisplaySrc);
-                  if (fallback) {
-                    setPreviewDisplaySrc(fallback);
+                  const ytFallback = getYouTubeFallbackThumbnail(previewDisplaySrc);
+                  if (ytFallback) {
+                    setPreviewDisplaySrc(ytFallback);
+                    return;
+                  }
+                  if (
+                    extractThumbnailIdFromPath(previewDisplaySrc) &&
+                    triedFirestoreFallbackRef.current !== previewDisplaySrc
+                  ) {
+                    const failingSrc = previewDisplaySrc;
+                    triedFirestoreFallbackRef.current = failingSrc;
+                    fetchThumbnailDataUrl(failingSrc).then((dataUrl) => {
+                      if (dataUrl) {
+                        setPreviewDisplaySrc(dataUrl);
+                        setPreviewImgFailed(false);
+                      } else {
+                        setPreviewImgFailed(true);
+                      }
+                    });
                     return;
                   }
                   setPreviewImgFailed(true);
