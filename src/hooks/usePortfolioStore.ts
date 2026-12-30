@@ -153,10 +153,13 @@ function sanitizeProjectPayload(project: StoredProject, uid: string) {
   const indexNum = /^[0-9]{1,3}$/.test(project.index.trim())
     ? project.index.trim()
     : '01';
-  const deliverables = project.deliverables
+  const deliverables = (project.deliverables ?? [])
     .map((d) => d.trim().slice(0, 80))
     .filter((d) => d.length > 0)
     .slice(0, 10);
+
+  const safeProjectUrl = project.projectUrl ? sanitizeUrl(project.projectUrl, 600) : '';
+  const safeVideoUrl = project.videoUrl ? sanitizeUrl(project.videoUrl, 600) : '';
 
   const payload: Record<string, unknown> = {
     index: indexNum,
@@ -164,12 +167,20 @@ function sanitizeProjectPayload(project: StoredProject, uid: string) {
     title: (project.title.trim() || 'Untitled Work').slice(0, 100),
     category,
     year,
-    client: project.client.trim().slice(0, 120),
+    client: (project.client ?? '').trim().slice(0, 120),
     summary: project.summary.trim().slice(0, 280),
-    description: project.description.trim().slice(0, 1600),
-    approach: project.approach.trim().slice(0, 1200),
+    description: (project.description ?? '').trim().slice(0, 1600),
+    approach: (project.approach ?? '').trim().slice(0, 1200),
     deliverables,
     image: project.image ? sanitizeUrl(project.image, 600) : '',
+    projectUrl:
+      safeProjectUrl && (safeProjectUrl.startsWith('https://') || safeProjectUrl.startsWith('http://'))
+        ? safeProjectUrl
+        : '',
+    videoUrl:
+      safeVideoUrl && (safeVideoUrl.startsWith('https://') || safeVideoUrl.startsWith('http://'))
+        ? safeVideoUrl
+        : '',
     imageAlt: (project.imageAlt.trim() || project.title.trim() || 'Portfolio work').slice(0, 240),
     featuredSpan:
       project.featuredSpan === 'wide' || project.featuredSpan === 'tall'
@@ -329,6 +340,14 @@ export function usePortfolioStore() {
               ? data.deliverables.map(String)
               : [],
             image: typeof data.image === 'string' && data.image ? data.image : undefined,
+            projectUrl:
+              typeof data.projectUrl === 'string' && data.projectUrl
+                ? data.projectUrl
+                : undefined,
+            videoUrl:
+              typeof data.videoUrl === 'string' && data.videoUrl
+                ? data.videoUrl
+                : undefined,
             imageAlt: String(data.imageAlt ?? data.title ?? ''),
             plateVariant: data.plateVariant as PortfolioProject['plateVariant'],
             featuredSpan:

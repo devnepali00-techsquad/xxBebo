@@ -5,10 +5,8 @@ import {
   ArrowUpRight,
   X,
 } from 'lucide-react';
-import {
-  PortfolioProject,
-  SocialLink,
-} from '../data/portfolio';
+import { PortfolioProject, SocialLink } from '../data/portfolio';
+import { resolveVideoEmbed } from '../utils/media';
 import { EditorialPlate } from './EditorialPlate';
 import { SocialIcon } from './SocialIcon';
 
@@ -60,51 +58,67 @@ export function ProjectDetailModal({
   const matchedSocial = socialLinks.find(
     (link) => link.id === project.externalPlatform
   );
+  const videoEmbed = resolveVideoEmbed(project.videoUrl);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 md:p-10 bg-[#08080A]/92 backdrop-blur-md animate-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 md:p-10 bg-[#08080A]/94 backdrop-blur-md animate-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="project-detail-title"
+      aria-labelledby="project-media-title"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-[1160px] max-h-[90vh] overflow-y-auto bg-[#0F0F12] border border-[#F4F2EC]/15 animate-modal-panel"
+        className="relative w-full max-w-[1120px] max-h-[92vh] overflow-y-auto bg-[#0F0F12] border border-[#F4F2EC]/15 animate-modal-panel"
         onClick={(event) => event.stopPropagation()}
       >
-        {/* Top Modal Bar */}
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-6 md:px-10 py-4 bg-[#0F0F12]/95 backdrop-blur-sm border-b border-[#F4F2EC]/10">
-          <div className="flex items-center gap-3 text-xs tracking-[0.1em] text-[#9E9B93]">
-            <span className="text-[#C9AE82] tabular-nums">{project.index}</span>
+        {/* Minimal Top Viewer Bar */}
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-5 md:px-8 py-3.5 bg-[#0F0F12]/95 backdrop-blur-sm border-b border-[#F4F2EC]/10">
+          <div className="flex items-center gap-2.5 text-xs tracking-[0.1em] text-[#9E9B93]">
+            <span className="text-accent tabular-nums">{project.index}</span>
             <span aria-hidden="true">/</span>
             <span>{project.category}</span>
             <span aria-hidden="true">&middot;</span>
-            <span className="tabular-nums">
-              {currentPosition + 1} of {totalCount}
-            </span>
+            <span className="tabular-nums">{project.year}</span>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close project detail"
-            className="inline-flex items-center justify-center w-10 h-10 text-[#F4F2EC] hover:text-[#C9AE82] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9AE82]"
+            aria-label="Close media viewer"
+            className="inline-flex items-center justify-center w-9 h-9 text-[#F4F2EC] hover:text-accent transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9AE82]"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Visual Showcase */}
-        <div className="p-6 md:p-10">
-          <div className="w-full overflow-hidden bg-[#151519] border border-[#F4F2EC]/10 aspect-[16/9]">
-            {project.image && !imageFailed ? (
+        {/* Full-Width Inline Media Player (Video or Image) */}
+        <div className="p-5 md:p-8">
+          <div className="w-full overflow-hidden bg-[#08080A] border border-[#F4F2EC]/10 aspect-[16/9] flex items-center justify-center">
+            {videoEmbed?.kind === 'iframe' ? (
+              <iframe
+                src={videoEmbed.src}
+                title={project.title}
+                className="w-full h-full border-0"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+              />
+            ) : videoEmbed?.kind === 'video' ? (
+              <video
+                src={videoEmbed.src}
+                controls
+                autoPlay
+                playsInline
+                poster={project.image || undefined}
+                className="w-full h-full object-contain bg-[#08080A]"
+              />
+            ) : project.image && !imageFailed ? (
               <img
                 src={project.image}
                 alt={project.imageAlt}
                 referrerPolicy="no-referrer"
                 onError={() => setImageFailed(true)}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain bg-[#08080A]"
               />
             ) : project.plateVariant ? (
               <EditorialPlate
@@ -114,7 +128,7 @@ export function ProjectDetailModal({
                 category={project.category}
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center p-10 bg-[#151519]">
+              <div className="w-full h-full flex items-center justify-center p-10">
                 <span className="font-display text-4xl text-[#F4F2EC]">
                   {project.title}
                 </span>
@@ -122,109 +136,58 @@ export function ProjectDetailModal({
             )}
           </div>
 
-          {/* Editorial Content Split */}
-          <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-10">
-            <div className="lg:col-span-7">
-              <p className="text-xs tracking-[0.14em] text-[#C9AE82] mb-3">
-                {project.client}
-              </p>
+          {/* Minimal Title & Short Description Only */}
+          <div className="mt-6 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+            <div className="max-w-2xl">
               <h2
-                id="project-detail-title"
-                className="font-display text-[clamp(2.2rem,4vw,3.4rem)] font-normal leading-[1.04] text-[#F4F2EC]"
+                id="project-media-title"
+                className="font-display text-[clamp(1.9rem,3.4vw,2.75rem)] font-normal leading-tight text-[#F4F2EC]"
               >
                 {project.title}
               </h2>
-
-              <p className="mt-6 text-[1rem] leading-[1.75] text-[#F4F2EC]/88 max-w-[62ch]">
-                {project.description}
-              </p>
-
-              <div className="mt-8 pt-6 border-t border-[#F4F2EC]/10">
-                <h3 className="text-xs tracking-[0.14em] text-[#9E9B93] mb-3">
-                  Creative Approach
-                </h3>
-                <p className="text-[0.9375rem] leading-[1.7] text-[#9E9B93] max-w-[62ch]">
-                  {project.approach}
+              {project.summary && (
+                <p className="mt-2 text-[0.9375rem] leading-[1.6] text-[#9E9B93]">
+                  {project.summary}
                 </p>
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 flex flex-col justify-between gap-8 lg:pl-8 lg:border-l lg:border-[#F4F2EC]/10">
-              <div className="space-y-6">
-                <div className="grid grid-cols-2 gap-6 pb-6 border-b border-[#F4F2EC]/10">
-                  <div>
-                    <p className="text-[0.6875rem] tracking-[0.14em] text-[#9E9B93]">
-                      Discipline
-                    </p>
-                    <p className="mt-1.5 text-sm text-[#F4F2EC]">
-                      {project.category}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[0.6875rem] tracking-[0.14em] text-[#9E9B93]">
-                      Year
-                    </p>
-                    <p className="mt-1.5 text-sm text-[#F4F2EC] tabular-nums">
-                      {project.year}
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <p className="text-[0.6875rem] tracking-[0.14em] text-[#9E9B93] mb-3">
-                    Deliverables
-                  </p>
-                  <ul className="space-y-2 text-sm text-[#F4F2EC]/88">
-                    {project.deliverables.map((item) => (
-                      <li
-                        key={item}
-                        className="flex items-center justify-between py-1.5 border-b border-[#F4F2EC]/8"
-                      >
-                        <span>{item}</span>
-                        <span aria-hidden="true" className="text-[#C9AE82]/70">
-                          &mdash;
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              {matchedSocial && (
-                <a
-                  href={matchedSocial.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="group inline-flex items-center justify-between gap-3 px-6 py-4 bg-[#F4F2EC] text-[#08080A] hover:bg-[#C9AE82] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9AE82]"
-                >
-                  <span className="inline-flex items-center gap-3 text-[0.8125rem] font-medium tracking-[0.06em]">
-                    <SocialIcon platform={matchedSocial.id} className="w-4 h-4" />
-                    <span>{project.externalLabel}</span>
-                  </span>
-                  <ArrowUpRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-                </a>
               )}
             </div>
+
+            {matchedSocial && (
+              <a
+                href={matchedSocial.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group inline-flex items-center gap-2.5 px-5 py-2.5 text-[0.75rem] font-medium tracking-[0.06em] border border-[#F4F2EC]/20 text-[#F4F2EC] hover:border-accent hover:text-accent transition-colors whitespace-nowrap shrink-0"
+              >
+                <SocialIcon platform={matchedSocial.id} className="w-3.5 h-3.5" />
+                <span>{project.externalLabel}</span>
+                <ArrowUpRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              </a>
+            )}
           </div>
 
           {/* Prev / Next Navigation */}
-          <div className="mt-12 pt-6 border-t border-[#F4F2EC]/10 flex items-center justify-between gap-4">
+          <div className="mt-8 pt-5 border-t border-[#F4F2EC]/10 flex items-center justify-between gap-4">
             <button
               type="button"
               onClick={() => onNavigate('prev')}
-              className="group inline-flex items-center gap-2.5 py-2 text-[0.8125rem] tracking-[0.06em] text-[#9E9B93] hover:text-[#F4F2EC] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9AE82]"
+              className="group inline-flex items-center gap-2 py-1.5 text-[0.8125rem] tracking-[0.06em] text-[#9E9B93] hover:text-[#F4F2EC] transition-colors cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4 transition-transform duration-200 group-hover:-translate-x-1" />
-              <span>Previous Work</span>
+              <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
+              <span>Previous</span>
             </button>
+
+            <span className="text-[0.6875rem] tracking-[0.12em] text-[#9E9B93] tabular-nums">
+              {currentPosition + 1} / {totalCount}
+            </span>
 
             <button
               type="button"
               onClick={() => onNavigate('next')}
-              className="group inline-flex items-center gap-2.5 py-2 text-[0.8125rem] tracking-[0.06em] text-[#9E9B93] hover:text-[#F4F2EC] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#C9AE82]"
+              className="group inline-flex items-center gap-2 py-1.5 text-[0.8125rem] tracking-[0.06em] text-[#9E9B93] hover:text-[#F4F2EC] transition-colors cursor-pointer"
             >
-              <span>Next Work</span>
-              <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-1" />
+              <span>Next</span>
+              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
             </button>
           </div>
         </div>

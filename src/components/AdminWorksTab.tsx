@@ -1,10 +1,14 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Database,
+  Globe,
+  Loader2,
   Pencil,
+  Play,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -28,7 +32,7 @@ interface AdminWorksTabProps {
 }
 
 const PLATE_OPTIONS: { value: PlateVariant | ''; label: string }[] = [
-  { value: '', label: 'None (use image URL)' },
+  { value: '', label: 'None (use image / video)' },
   { value: 'cinema-frame', label: 'Cinema Frame SVG' },
   { value: 'ai-geometry', label: 'AI Orbital Geometry SVG' },
   { value: 'web-grid', label: 'Web Swiss Grid SVG' },
@@ -51,26 +55,97 @@ export function AdminWorksTab({
   onNotify,
 }: AdminWorksTabProps) {
   const [editing, setEditing] = useState<StoredProject | null>(null);
-  const [deliverablesText, setDeliverablesText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Automatic AI short description state
+  const [generatingAi, setGeneratingAi] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [manualSummary, setManualSummary] = useState(false);
+  const lastGeneratedKeyRef = useRef<string>('');
+  const activeRequestIdRef = useRef(0);
+
+  const generateShortDescription = useCallback(
+    async (title: string, category: ProjectCategory, force = false) => {
+      const cleanTitle = title.trim();
+      if (cleanTitle.length < 2) return;
+      const key = `${category}::${cleanTitle.toLowerCase()}`;
+      if (!force && lastGeneratedKeyRef.current === key) return;
+
+      const requestId = ++activeRequestIdRef.current;
+      setGeneratingAi(true);
+      setAiError(null);
+
+      try {
+        const response = await fetch('/api/generate-description', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: cleanTitle, category }),
+        });
+        const data = (await response.json().catch(() => ({}))) as {
+          description?: string;
+          error?: string;
+        };
+
+        if (requestId !== activeRequestIdRef.current) return;
+
+        if (!response.ok || !data.description) {
+          throw new Error(data.error || 'Could not generate AI description.');
+        }
+
+        lastGeneratedKeyRef.current = key;
+        setEditing((prev) =>
+          prev ? { ...prev, summary: data.description!.slice(0, 200) } : prev
+        );
+      } catch (err) {
+        if (requestId !== activeRequestIdRef.current) return;
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to generate description automatically.'
+        );
+      } finally {
+        if (requestId === activeRequestIdRef.current) {
+          setGeneratingAi(false);
+        }
+      }
+    },
+    []
+  );
+
+  // Auto-generate short description when typing a project name or changing category
+  useEffect(() => {
+    if (!editing || manualSummary) return;
+    const cleanTitle = editing.title.trim();
+    if (cleanTitle.length < 3) return;
+
+    const key = `${editing.category}::${cleanTitle.toLowerCase()}`;
+    if (lastGeneratedKeyRef.current === key) return;
+
+    const timer = window.setTimeout(() => {
+      generateShortDescription(cleanTitle, editing.category, false);
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [editing?.title, editing?.category, editing, manualSummary, generateShortDescription]);
 
   const startCreate = () => {
     const nextNum = projects.length + 1;
     const indexStr = nextNum < 10 ? `0${nextNum}` : String(nextNum);
+    lastGeneratedKeyRef.current = '';
+    setManualSummary(false);
+    setAiError(null);
     setEditing({
       id: `new-work-${Date.now()}`,
       index: indexStr,
       order: projects.length,
       title: '',
-      category: 'Graphic Design',
+      category: 'Web Design',
       year: String(new Date().getFullYear()),
-      client: '',
       summary: '',
-      description: '',
-      approach: '',
-      deliverables: ['Concept Direction', 'Final Delivery'],
       image: '',
+      projectUrl: '',
+      videoUrl: '',
       imageAlt: '',
       plateVariant: 'web-grid',
       featuredSpan: 'standard',
@@ -78,12 +153,15 @@ export function AdminWorksTab({
       externalPlatform: 'youtube',
       externalLabel: 'Watch on YouTube',
     });
-    setDeliverablesText('Concept Direction\nFinal Delivery');
   };
 
   const startEdit = (project: StoredProject) => {
+    lastGeneratedKeyRef.current = `${project.category}::${project.title
+      .trim()
+      .toLowerCase()}`;
+    setManualSummary(Boolean(project.summary.trim()));
+    setAiError(null);
     setEditing({ ...project });
-    setDeliverablesText(project.deliverables.join('\n'));
   };
 
   const handleMove = async (idx: number, direction: 'up' | 'down') => {
@@ -111,21 +189,17 @@ export function AdminWorksTab({
       return;
     }
 
-    const deliverables = deliverablesText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 10);
-
     const payload: StoredProject = {
       ...editing,
       id: editing.id.startsWith('new-work-')
         ? sanitizeSlugId(editing.title)
         : sanitizeSlugId(editing.id),
-      deliverables,
       imageAlt: editing.imageAlt.trim() || editing.title.trim(),
       plateVariant: editing.plateVariant || undefined,
       image: editing.image?.trim() || undefined,
+      projectUrl: editing.projectUrl?.trim() || undefined,
+      videoUrl: editing.videoUrl?.trim() || undefined,
+      summary: editing.summary.trim().slice(0, 200),
     };
 
     setSaving(true);
@@ -182,16 +256,19 @@ export function AdminWorksTab({
           </button>
         </div>
 
+        {/* Title & Category */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className={labelClass}>Title *</label>
+            <label className={labelClass}>Project Name *</label>
             <input
               type="text"
               value={editing.title}
               maxLength={100}
-              onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+              onChange={(e) => {
+                setEditing({ ...editing, title: e.target.value });
+              }}
               className={inputClass}
-              placeholder="Project title"
+              placeholder="e.g. Horizon Brand Film"
               required
             />
           </div>
@@ -216,113 +293,100 @@ export function AdminWorksTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className={labelClass}>Index (01-99)</label>
-            <input
-              type="text"
-              value={editing.index}
-              maxLength={6}
-              onChange={(e) => setEditing({ ...editing, index: e.target.value })}
-              className={inputClass}
-              placeholder="01"
-            />
-          </div>
-          <div>
-            <label className={labelClass}>Year</label>
-            <input
-              type="text"
-              value={editing.year}
-              maxLength={4}
-              onChange={(e) => setEditing({ ...editing, year: e.target.value })}
-              className={inputClass}
-              placeholder="2026"
-            />
-          </div>
-          <div>
-            <label className={labelClass}>Grid Span</label>
-            <select
-              value={editing.featuredSpan || 'standard'}
-              onChange={(e) =>
-                setEditing({
-                  ...editing,
-                  featuredSpan: e.target.value as 'standard' | 'wide' | 'tall',
-                })
-              }
-              className={inputClass}
-            >
-              <option value="standard">Standard (1 Col)</option>
-              <option value="wide">Wide Feature (2 Col)</option>
-              <option value="tall">Tall</option>
-            </select>
-          </div>
-        </div>
-
+        {/* Auto AI Short Description */}
         <div>
-          <label className={labelClass}>Client / Series</label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className={labelClass + ' mb-0'}>
+              Short Description (AI Auto-Generated)
+            </label>
+            <button
+              type="button"
+              disabled={generatingAi || editing.title.trim().length < 2}
+              onClick={() => {
+                setManualSummary(false);
+                generateShortDescription(editing.title, editing.category, true);
+              }}
+              className="inline-flex items-center gap-1.5 text-[0.6875rem] tracking-[0.06em] text-accent hover:text-[#F4F2EC] disabled:opacity-40 cursor-pointer"
+            >
+              {generatingAi ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  <span>Generating...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Regenerate</span>
+                </>
+              )}
+            </button>
+          </div>
           <input
             type="text"
-            value={editing.client}
-            maxLength={120}
-            onChange={(e) => setEditing({ ...editing, client: e.target.value })}
-            className={inputClass}
-            placeholder="Editorial Film Study"
-          />
-        </div>
-
-        <div>
-          <label className={labelClass}>Card Summary</label>
-          <textarea
             value={editing.summary}
-            maxLength={280}
-            rows={2}
-            onChange={(e) => setEditing({ ...editing, summary: e.target.value })}
+            maxLength={200}
+            onChange={(e) => {
+              setManualSummary(true);
+              setEditing({ ...editing, summary: e.target.value });
+            }}
             className={inputClass}
-            placeholder="Short one-line overview for the gallery card."
-          />
-        </div>
-
-        <div>
-          <label className={labelClass}>Full Description</label>
-          <textarea
-            value={editing.description}
-            maxLength={1600}
-            rows={3}
-            onChange={(e) =>
-              setEditing({ ...editing, description: e.target.value })
+            placeholder={
+              generatingAi
+                ? 'Generating short description...'
+                : 'Type a project name above to auto-generate...'
             }
-            className={inputClass}
-            placeholder="Detailed creative narrative shown inside the lightbox modal."
           />
+          {aiError && (
+            <p className="mt-1.5 text-[0.6875rem] text-red-400">{aiError}</p>
+          )}
         </div>
 
-        <div>
-          <label className={labelClass}>Creative Approach</label>
-          <textarea
-            value={editing.approach}
-            maxLength={1200}
-            rows={2}
-            onChange={(e) =>
-              setEditing({ ...editing, approach: e.target.value })
-            }
-            className={inputClass}
-            placeholder="Process, direction, and pacing notes."
-          />
+        {/* Click Behavior: Website Link OR Inline Video / Image */}
+        <div className="space-y-4 p-4 border border-[#F4F2EC]/12 bg-[#0B0B0E]">
+          <p className="text-[0.6875rem] tracking-[0.12em] text-accent">
+            Click Behavior
+          </p>
+          <div>
+            <label className={labelClass}>
+              Website URL (Optional — opens directly in a new tab)
+            </label>
+            <input
+              type="url"
+              value={editing.projectUrl || ''}
+              maxLength={600}
+              onChange={(e) =>
+                setEditing({ ...editing, projectUrl: e.target.value })
+              }
+              className={inputClass}
+              placeholder="https://yourproject.com"
+            />
+          </div>
+          <div>
+            <label className={labelClass}>
+              Video URL (Optional — YouTube, Vimeo, or MP4 plays on this site)
+            </label>
+            <input
+              type="url"
+              value={editing.videoUrl || ''}
+              maxLength={600}
+              onChange={(e) =>
+                setEditing({ ...editing, videoUrl: e.target.value })
+              }
+              className={inputClass}
+              placeholder="https://youtube.com/watch?v=... or https://.../video.mp4"
+            />
+          </div>
+          <p className="text-[0.6875rem] text-[#9E9B93]">
+            If a Website URL is set, clicking the card opens the website in a new tab.
+            Otherwise, its video or image opens right here on your portfolio.
+          </p>
         </div>
 
-        <div>
-          <label className={labelClass}>Deliverables (one per line, max 10)</label>
-          <textarea
-            value={deliverablesText}
-            rows={3}
-            onChange={(e) => setDeliverablesText(e.target.value)}
-            className={inputClass}
-            placeholder={'Editorial Cut\nColor Grading\nSound Design'}
-          />
-        </div>
-
+        {/* Cover Image / Plate */}
         <div className="space-y-3 pt-2 border-t border-[#F4F2EC]/10">
-          <label className={labelClass}>Image URL (HTTPS or local asset path)</label>
+          <label className={labelClass}>
+            Cover Image URL (HTTPS or local asset path)
+          </label>
           <input
             type="text"
             value={editing.image || ''}
@@ -380,9 +444,52 @@ export function AdminWorksTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#F4F2EC]/10">
+        {/* Metadata */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[#F4F2EC]/10">
           <div>
-            <label className={labelClass}>External Link Platform</label>
+            <label className={labelClass}>Index (01-99)</label>
+            <input
+              type="text"
+              value={editing.index}
+              maxLength={6}
+              onChange={(e) => setEditing({ ...editing, index: e.target.value })}
+              className={inputClass}
+              placeholder="01"
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Year</label>
+            <input
+              type="text"
+              value={editing.year}
+              maxLength={4}
+              onChange={(e) => setEditing({ ...editing, year: e.target.value })}
+              className={inputClass}
+              placeholder="2026"
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Grid Span</label>
+            <select
+              value={editing.featuredSpan || 'standard'}
+              onChange={(e) =>
+                setEditing({
+                  ...editing,
+                  featuredSpan: e.target.value as 'standard' | 'wide' | 'tall',
+                })
+              }
+              className={inputClass}
+            >
+              <option value="standard">Standard (1 Col)</option>
+              <option value="wide">Wide Feature (2 Col)</option>
+              <option value="tall">Tall</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={labelClass}>Social Button Platform</label>
             <select
               value={editing.externalPlatform}
               onChange={(e) =>
@@ -399,7 +506,7 @@ export function AdminWorksTab({
             </select>
           </div>
           <div>
-            <label className={labelClass}>External Button Label</label>
+            <label className={labelClass}>Social Button Label</label>
             <input
               type="text"
               value={editing.externalLabel}
@@ -481,8 +588,20 @@ export function AdminWorksTab({
                 {proj.index}
               </span>
               <div className="min-w-0">
-                <p className="text-sm font-medium text-[#F4F2EC] truncate">
-                  {proj.title}
+                <p className="text-sm font-medium text-[#F4F2EC] truncate flex items-center gap-1.5">
+                  <span className="truncate">{proj.title}</span>
+                  {proj.projectUrl && (
+                    <Globe
+                      className="w-3 h-3 text-accent shrink-0"
+                      aria-label="Opens external website"
+                    />
+                  )}
+                  {!proj.projectUrl && proj.videoUrl && (
+                    <Play
+                      className="w-3 h-3 text-accent shrink-0"
+                      aria-label="Plays inline video"
+                    />
+                  )}
                 </p>
                 <p className="text-[0.6875rem] text-[#9E9B93] truncate">
                   {proj.category} &middot; {proj.year}

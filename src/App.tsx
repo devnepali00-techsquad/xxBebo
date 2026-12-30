@@ -80,21 +80,25 @@ function PortfolioApp() {
     return () => observer.disconnect();
   }, []);
 
+  const inlineViewerProjects = projects.filter(
+    (p) => !p.projectUrl || !p.projectUrl.trim()
+  );
+
   const currentProjectIndex = selectedProject
-    ? projects.findIndex((p) => p.id === selectedProject.id)
+    ? inlineViewerProjects.findIndex((p) => p.id === selectedProject.id)
     : -1;
 
   const handleNavigateProject = useCallback(
     (direction: 'prev' | 'next') => {
-      if (currentProjectIndex < 0 || projects.length === 0) return;
-      const total = projects.length;
+      if (currentProjectIndex < 0 || inlineViewerProjects.length === 0) return;
+      const total = inlineViewerProjects.length;
       const nextIndex =
         direction === 'next'
           ? (currentProjectIndex + 1) % total
           : (currentProjectIndex - 1 + total) % total;
-      setSelectedProject(projects[nextIndex]);
+      setSelectedProject(inlineViewerProjects[nextIndex]);
     },
-    [currentProjectIndex, projects]
+    [currentProjectIndex, inlineViewerProjects]
   );
 
   const handleCloseAdmin = () => {
@@ -129,7 +133,7 @@ function PortfolioApp() {
         socialLinks={siteConfig.socialLinks}
         onClose={() => setSelectedProject(null)}
         onNavigate={handleNavigateProject}
-        totalCount={projects.length}
+        totalCount={inlineViewerProjects.length}
         currentPosition={currentProjectIndex >= 0 ? currentProjectIndex : 0}
       />
 

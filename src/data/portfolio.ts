@@ -36,12 +36,14 @@ export interface PortfolioProject {
   title: string;
   category: ProjectCategory;
   year: string;
-  client: string;
+  client?: string;
   summary: string;
-  description: string;
-  approach: string;
-  deliverables: string[];
+  description?: string;
+  approach?: string;
+  deliverables?: string[];
   image?: string;
+  projectUrl?: string;
+  videoUrl?: string;
   imageAlt: string;
   plateVariant?: PlateVariant;
   featuredSpan?: 'wide' | 'tall' | 'standard';

@@ -259,6 +259,16 @@
           "maxLength": 600,
           "description": "Optional image URL or local asset path."
         },
+        "projectUrl": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional live website URL; when provided, clicking the card opens it directly in a new tab."
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Optional video URL (YouTube, Vimeo, or direct MP4/WebM) played inline inside the site modal."
+        },
         "imageAlt": {
           "type": "string",
           "maxLength": 240,
@@ -314,11 +324,7 @@
         "title",
         "category",
         "year",
-        "client",
         "summary",
-        "description",
-        "approach",
-        "deliverables",
         "imageAlt",
         "featuredSpan",
         "externalPlatform",

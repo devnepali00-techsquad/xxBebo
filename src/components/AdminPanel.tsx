@@ -194,7 +194,12 @@ export function AdminPanel({
       } else if (message.includes('auth/popup-closed-by-user')) {
         setNotice({
           type: 'error',
-          text: 'Sign-in popup was closed before completing login.',
+          text: 'Sign-in popup was closed or timed out before completing login. If the popup showed "can\'t reach this page" for firebaseapp.com, try Secure DNS (1.1.1.1 / 8.8.8.8), mobile data, or a VPN.',
+        });
+      } else if (message.includes('auth/network-request-failed')) {
+        setNotice({
+          type: 'error',
+          text: 'Network error reaching Firebase Auth. Please check your internet connection or try Secure DNS (1.1.1.1 / 8.8.8.8).',
         });
       } else {
         setNotice({
@@ -340,6 +345,14 @@ export function AdminPanel({
                   </div>
                 </div>
               )}
+              <div className="mt-6 pt-4 border-t border-[#F4F2EC]/10 text-left space-y-1.5">
+                <p className="text-[0.6875rem] font-medium tracking-[0.06em] text-[#F4F2EC]/80">
+                  Popup showing timeout on firebaseapp.com?
+                </p>
+                <p className="text-[0.6875rem] leading-relaxed text-[#9E9B93]">
+                  Some networks block <span className="text-[#F4F2EC]/80">*.firebaseapp.com</span>. Enable Secure DNS (1.1.1.1 / 8.8.8.8) in your browser settings, switch to mobile data, or try a VPN and sign in again.
+                </p>
+              </div>
             </div>
           </div>
         ) : !isAdmin ? (

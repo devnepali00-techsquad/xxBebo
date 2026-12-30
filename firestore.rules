@@ -217,6 +217,8 @@ service cloud.firestore {
         'approach',
         'deliverables',
         'image',
+        'projectUrl',
+        'videoUrl',
         'imageAlt',
         'plateVariant',
         'featuredSpan',
@@ -234,11 +236,7 @@ service cloud.firestore {
           'title',
           'category',
           'year',
-          'client',
           'summary',
-          'description',
-          'approach',
-          'deliverables',
           'imageAlt',
           'featuredSpan',
           'externalPlatform',
@@ -262,12 +260,30 @@ service cloud.firestore {
         && data.year is string
         && data.year.size() <= 10
         && data.year.matches('^[0-9]{4}$')
-        && isStr(data.client, 0, 120)
+        && isOptStr(data, 'client', 120)
         && isStr(data.summary, 0, 280)
-        && isStr(data.description, 0, 1600)
-        && isStr(data.approach, 0, 1200)
-        && isValidDeliverables(data.deliverables)
+        && isOptStr(data, 'description', 1600)
+        && isOptStr(data, 'approach', 1200)
+        && (!('deliverables' in data) || isValidDeliverables(data.deliverables))
         && (!('image' in data) || isSafeUrl(data.image, 600))
+        && (!('projectUrl' in data) || (
+          data.projectUrl is string
+          && data.projectUrl.size() <= 600
+          && (
+            data.projectUrl.size() == 0
+            || data.projectUrl.matches('^https://.*')
+            || data.projectUrl.matches('^http://.*')
+          )
+        ))
+        && (!('videoUrl' in data) || (
+          data.videoUrl is string
+          && data.videoUrl.size() <= 600
+          && (
+            data.videoUrl.size() == 0
+            || data.videoUrl.matches('^https://.*')
+            || data.videoUrl.matches('^http://.*')
+          )
+        ))
         && isStr(data.imageAlt, 0, 240)
         && (!('plateVariant' in data) || data.plateVariant in [
           'sound-wave',
