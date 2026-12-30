@@ -117,6 +117,58 @@ export interface CompressedImageResult {
   contentType: 'image/webp' | 'image/jpeg';
 }
 
+export interface CompressedBase64Result {
+  base64: string;
+  contentType: 'image/webp' | 'image/jpeg';
+}
+
+export const MAX_THUMBNAIL_BASE64_LENGTH = 400_000;
+
+function blobToRawBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      if (commaIdx === -1) {
+        reject(new Error('Failed to encode compressed image.'));
+        return;
+      }
+      resolve(result.slice(commaIdx + 1));
+    };
+    reader.onerror = () => reject(new Error('Failed to read compressed image.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function compressImageToBase64(
+  file: File,
+  maxBase64Length = MAX_THUMBNAIL_BASE64_LENGTH
+): Promise<CompressedBase64Result> {
+  const attempts: { maxWidth: number; quality: number }[] = [
+    { maxWidth: 960, quality: 0.78 },
+    { maxWidth: 800, quality: 0.68 },
+    { maxWidth: 640, quality: 0.6 },
+    { maxWidth: 480, quality: 0.52 },
+  ];
+
+  for (const attempt of attempts) {
+    const { blob, contentType } = await compressImageToBlob(
+      file,
+      attempt.maxWidth,
+      attempt.quality
+    );
+    const base64 = await blobToRawBase64(blob);
+    if (base64.length >= 100 && base64.length <= maxBase64Length) {
+      return { base64, contentType };
+    }
+  }
+
+  throw new Error(
+    'This image is too complex to fit in free storage. Please pick a simpler or smaller JPG/WebP image.'
+  );
+}
+
 export async function compressImageToBlob(
   file: File,
   maxWidth = 1280,

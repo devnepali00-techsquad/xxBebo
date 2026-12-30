@@ -338,5 +338,32 @@ service cloud.firestore {
       allow list: if false;
       allow create, update, delete: if false;
     }
+
+    function isValidThumbnail(data) {
+      return data.keys().hasAll(['data', 'contentType', 'createdAt', 'updatedBy'])
+        && data.keys().hasOnly(['data', 'contentType', 'createdAt', 'updatedBy'])
+        && data.data is string
+        && data.data.size() >= 100
+        && data.data.size() <= 400000
+        && data.contentType in ['image/webp', 'image/jpeg']
+        && data.updatedBy == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    // 4. Compressed Cover Thumbnails (public read by exact ID only, admin write/delete)
+    match /thumbnails/{thumbId} {
+      allow get: if isValidId(thumbId);
+      allow list: if false;
+      allow create: if isValidId(thumbId)
+        && isSignedIn()
+        && isValidThumbnail(incoming())
+        && isAdmin();
+      allow update: if isValidId(thumbId)
+        && isSignedIn()
+        && isValidThumbnail(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'contentType', 'createdAt', 'updatedBy'])
+        && isAdmin();
+      allow delete: if isValidId(thumbId) && isAdmin();
+    }
   }
 }

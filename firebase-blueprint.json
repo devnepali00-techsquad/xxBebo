@@ -353,6 +353,43 @@
         "email",
         "role"
       ]
+    },
+    "ThumbnailAsset": {
+      "title": "ThumbnailAsset",
+      "description": "Compressed project cover thumbnail stored on the free Firestore tier and served via /api/thumbnails/:id without requiring paid Storage billing.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "string",
+          "minLength": 100,
+          "maxLength": 400000,
+          "description": "Raw base64-encoded WebP or JPEG image bytes (compressed under ~300 KB)."
+        },
+        "contentType": {
+          "type": "string",
+          "enum": [
+            "image/webp",
+            "image/jpeg"
+          ],
+          "description": "Validated image MIME type."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when thumbnail was uploaded."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the verified admin who uploaded the thumbnail."
+        }
+      },
+      "required": [
+        "data",
+        "contentType",
+        "createdAt",
+        "updatedBy"
+      ]
     }
   },
   "firestore": {
@@ -373,6 +410,12 @@
         "$ref": "#/entities/AdminRecord"
       },
       "description": "Admin role registry. Readable only by the owner of the UID or an existing admin. Never client-writable."
+    },
+    "/thumbnails/{thumbId}": {
+      "schema": {
+        "$ref": "#/entities/ThumbnailAsset"
+      },
+      "description": "Publicly readable by exact ID only (no listing) for project cover thumbnails; create, update, and delete restricted strictly to verified admin."
     }
   }
 }

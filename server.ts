@@ -173,6 +173,24 @@ function buildScreenshotFallback(targetUrl: string): string | null {
   return fallback.length <= 600 ? fallback : null;
 }
 
+const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+let firestoreProjectId = '';
+let firestoreDatabaseId = '';
+try {
+  const parsedConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) as {
+    projectId?: string;
+    firestoreDatabaseId?: string;
+  };
+  firestoreProjectId = parsedConfig.projectId || '';
+  firestoreDatabaseId = parsedConfig.firestoreDatabaseId || '(default)';
+} catch {
+  console.warn('Could not read firebase-applet-config.json for thumbnail route.');
+}
+
+const thumbnailCache = new Map<string, { buffer: Buffer; contentType: string }>();
+const MAX_THUMBNAIL_CACHE_ENTRIES = 40;
+const ALLOWED_THUMBNAIL_MIME_TYPES = new Set(['image/webp', 'image/jpeg']);
+
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -187,6 +205,79 @@ function getGeminiClient() {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
+
+  app.get('/api/thumbnails/:id', async (req, res) => {
+    const thumbId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!/^[a-zA-Z0-9_\-]{1,128}$/.test(thumbId)) {
+      res.status(400).send('Invalid thumbnail ID.');
+      return;
+    }
+
+    const cached = thumbnailCache.get(thumbId);
+    if (cached) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(cached.buffer);
+      return;
+    }
+
+    if (!firestoreProjectId || !firestoreDatabaseId) {
+      res.status(500).send('Thumbnail store is not configured.');
+      return;
+    }
+
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firestoreProjectId
+    )}/databases/${encodeURIComponent(
+      firestoreDatabaseId
+    )}/documents/thumbnails/${encodeURIComponent(thumbId)}`;
+
+    try {
+      const response = await fetch(docUrl, { method: 'GET' });
+      if (response.status === 404) {
+        res.status(404).send('Thumbnail not found.');
+        return;
+      }
+      if (!response.ok) {
+        res.status(502).send('Failed to load thumbnail.');
+        return;
+      }
+
+      const payload = (await response.json()) as {
+        fields?: {
+          data?: { stringValue?: string };
+          contentType?: { stringValue?: string };
+        };
+      };
+
+      const rawBase64 = payload.fields?.data?.stringValue || '';
+      const contentType = payload.fields?.contentType?.stringValue || '';
+
+      if (
+        !rawBase64 ||
+        rawBase64.length > 400_000 ||
+        !ALLOWED_THUMBNAIL_MIME_TYPES.has(contentType)
+      ) {
+        res.status(404).send('Invalid thumbnail record.');
+        return;
+      }
+
+      const buffer = Buffer.from(rawBase64, 'base64');
+      if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE_ENTRIES) {
+        const oldestKey = thumbnailCache.keys().next().value;
+        if (oldestKey) thumbnailCache.delete(oldestKey);
+      }
+      thumbnailCache.set(thumbId, { buffer, contentType });
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch {
+      res.status(502).send('Unable to retrieve thumbnail.');
+    }
+  });
 
   app.get('/api/website-preview', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
