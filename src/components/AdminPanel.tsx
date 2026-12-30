@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Check,
+  Copy,
   Image as ImageIcon,
   Layers,
   LogOut,
@@ -107,6 +108,8 @@ export function AdminPanel({
   const [draft, setDraft] = useState<SiteConfig>(savedConfig);
   const [saving, setSaving] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
   const [notice, setNotice] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -116,6 +119,8 @@ export function AdminPanel({
     if (open) {
       setDraft(savedConfig);
       setNotice(null);
+      setUnauthorizedHost(null);
+      setCopiedHost(false);
     } else {
       onPreviewChange(null);
     }
@@ -167,15 +172,49 @@ export function AdminPanel({
   const handleSignIn = async () => {
     setAuthBusy(true);
     setNotice(null);
+    setUnauthorizedHost(null);
+    setCopiedHost(false);
     try {
       await onSignIn();
     } catch (err) {
-      notify(
-        'error',
-        err instanceof Error ? err.message : 'Sign-in was cancelled.'
-      );
+      const message =
+        err instanceof Error ? err.message : 'Sign-in was cancelled.';
+      if (message.includes('auth/unauthorized-domain')) {
+        const host = window.location.hostname;
+        setUnauthorizedHost(host);
+        setNotice({
+          type: 'error',
+          text: 'This domain needs to be added to Firebase Authorized domains before Google sign-in can work.',
+        });
+      } else if (message.includes('auth/popup-blocked')) {
+        setNotice({
+          type: 'error',
+          text: 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.',
+        });
+      } else if (message.includes('auth/popup-closed-by-user')) {
+        setNotice({
+          type: 'error',
+          text: 'Sign-in popup was closed before completing login.',
+        });
+      } else {
+        setNotice({
+          type: 'error',
+          text: message,
+        });
+      }
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleCopyHost = async () => {
+    if (!unauthorizedHost) return;
+    try {
+      await navigator.clipboard.writeText(unauthorizedHost);
+      setCopiedHost(true);
+      window.setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      setCopiedHost(false);
     }
   };
 
@@ -267,7 +306,39 @@ export function AdminPanel({
                 {authBusy ? 'Opening Google Sign-In...' : 'Sign in with Google'}
               </button>
               {notice && (
-                <p className="mt-4 text-xs text-red-400">{notice.text}</p>
+                <p className="mt-4 text-xs leading-relaxed text-red-400">
+                  {notice.text}
+                </p>
+              )}
+              {unauthorizedHost && (
+                <div className="mt-4 p-3.5 border border-[#F4F2EC]/12 bg-[#08080A] text-left space-y-2.5">
+                  <p className="text-[0.6875rem] tracking-[0.06em] text-[#9E9B93]">
+                    Firebase Console &rarr; Authentication &rarr; Settings &rarr;
+                    Authorized domains &rarr; Add domain:
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 text-[0.6875rem] text-[#F4F2EC] break-all select-all">
+                      {unauthorizedHost}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyHost}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[0.6875rem] border border-[#F4F2EC]/20 text-[#F4F2EC] hover:border-accent hover:text-accent shrink-0 cursor-pointer"
+                    >
+                      {copiedHost ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           </div>
